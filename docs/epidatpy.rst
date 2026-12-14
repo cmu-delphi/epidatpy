@@ -17,6 +17,17 @@ The current API. Sources are moving here from the covidcast endpoint; see the
 .. automethod:: epidatpy.EpiDataContext.epidata_aux
 .. automethod:: epidatpy.EpiDataContext.epidata
 
+Query nowcasts (V5)
+-------------------
+
+Delphi's nowcasts of signals that are still being revised, and the model
+registry behind them.
+
+.. automethod:: epidatpy.EpiDataContext.epidata_nowcast_snapshot
+.. automethod:: epidatpy.EpiDataContext.epidata_nowcast_archive
+.. automethod:: epidatpy.EpiDataContext.epidata_nowcast_meta
+.. automethod:: epidatpy.EpiDataContext.epidata_nowcast_runs
+
 Query the covidcast endpoint (V4)
 ---------------------------------
 

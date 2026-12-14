@@ -15,6 +15,7 @@ from pandas import DataFrame, merge_asof
 from requests import Session
 
 from ._call import EpiDataCall, _raise_for_status, _request_with_retry, fetch_cast_meta
+from ._cast_params import _serialize_key_filters, _validate_limit
 from ._constants import BASE_URL, CAST_BASE_URL
 from ._covidcast import GeoType, TimeType, define_covidcast_fields
 from ._model import (
@@ -31,6 +32,7 @@ from ._model import (
     add_endpoint_to_url,
     format_list,
 )
+from ._nowcast import NowcastMixin
 from ._parse import (
     check_timeset,
     format_geo_values,
@@ -73,44 +75,6 @@ def get_wildcard_equivalent_dates(time_value: EpiRangeParam, time_type: Literal[
     return time_value
 
 
-def _format_key_filter_value(value: Any) -> str:
-    """Format a single filter value for the cast-API `filtered_keys` term.
-
-    Dates serialize as `YYYY-MM-DD` (the raw DB column format), not the
-    `YYYYMMDD` used elsewhere for classic-API date params.
-    """
-    if isinstance(value, date):
-        return value.strftime("%Y-%m-%d")
-    return str(value)
-
-
-def _serialize_key_filters(key_filters: Mapping[str, Any], max_vals: int = 10) -> str | None:
-    """Serialize named key filters into the cast-API `key:value` term string.
-
-    The backend takes multiple filters per key as repeated `key:value` terms in a
-    single query param, so ``{"pcr_target": ["a", "b"], "geo_value": "ca"}``
-    becomes ``"pcr_target:a,pcr_target:b,geo_value:ca"``. Returns `None` for no
-    filters.
-    """
-    if not key_filters:
-        return None
-    terms: list[str] = []
-    over: list[str] = []
-    for key, vals in key_filters.items():
-        values = vals if isinstance(vals, Sequence) and not isinstance(vals, str) else [vals]
-        if len(values) > max_vals:
-            over.append(key)
-        terms.extend(f"{key}:{_format_key_filter_value(v)}" for v in values)
-    if over:
-        has = "has" if len(over) == 1 else "have"
-        names = ", ".join(f"`{k}`" for k in over)
-        warnings.warn(
-            f"{names} {has} more than {max_vals} values; the request URL may be too long.",
-            UserWarning,
-        )
-    return ",".join(terms)
-
-
 def _warn_v4_sunset(fn_name: str) -> None:
     warnings.warn(
         f"`{fn_name}` uses the V4 Epidata API. Starting in October 2026, V4 is "
@@ -120,15 +84,6 @@ def _warn_v4_sunset(fn_name: str) -> None:
         UserWarning,
         stacklevel=2,
     )
-
-
-def _validate_limit(limit: int | None) -> int | None:
-    """Normalize the cast-API `limit`: None or -1 means no limit; otherwise a positive int."""
-    if limit is None or limit == -1:
-        return None
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
-        raise InvalidArgumentException("`limit` must be -1 (no limit) or a positive integer")
-    return limit
 
 
 def _note_frozen_endpoint(fn_name: str) -> None:
@@ -143,7 +98,7 @@ def _note_frozen_endpoint(fn_name: str) -> None:
     )
 
 
-class EpiDataContext:
+class EpiDataContext(NowcastMixin):
     """Endpoint catalog and synchronous fetcher for Delphi's Epidata API."""
 
     _base_url: Final[str]
