@@ -67,6 +67,7 @@ if environ.get("USE_EPIDATPY_CACHE", None):
         f"The TTL is set to {environ.get('EPIDATPY_CACHE_MAX_AGE_DAYS', '7')} days."
     )
 
+
 @dataclass(frozen=True)
 class CacheInfo:
     """Where the on-disk cache lives and how big it is, as returned by `cache_info()`."""
@@ -132,8 +133,13 @@ def _is_fixed_past_version(params: Mapping[str, Any]) -> bool:
 
     That means a `snapshot_date`, or a `report_time_query` that is `<date` or a `from:to` range,
     at least two days ago in UTC. "Latest", open-ended, and row-limited requests are never cached.
+    Nowcast requests for the "recommended" artifact are never cached either.
     """
     if params.get("limit") not in (None, -1, "-1"):
+        return False
+    # The API resolves "recommended" against the current registry, not as of
+    # the requested version, so the same request can return another artifact later.
+    if params.get("artifact_id") == "recommended":
         return False
     snapshot_date = params.get("snapshot_date")
     report_time = params.get("report_time_query")
@@ -530,11 +536,8 @@ class EpiDataCall:
         self,
         fields: Sequence[str] | None = None,
         stream: bool = False,
-        extra_params: Mapping[str, str] | None = None,
     ) -> Response:
         url, params = self.request_arguments(fields)
-        if extra_params:
-            params = {**params, **extra_params}
         return _request_with_retry(url, params, self._session, stream, api_version=self._api_version)
 
     def _requested_values(self, name: str) -> list[str]:
@@ -584,7 +587,10 @@ class EpiDataCall:
         if not empty_signals and not empty_geo_types and len(result) > 0:
             return
 
-        meta = self._cast_source_meta(source) if empty_signals or empty_geo_types or len(fetched) == 0 else None
+        # Nowcast signals are not in the main metadata, so there is nothing to check them against.
+        check_meta = not self._endpoint.startswith("nowcast/")
+        needs_meta = empty_signals or empty_geo_types or len(fetched) == 0
+        meta = self._cast_source_meta(source) if check_meta and needs_meta else None
         unknown = self._unknown_cast_keys(meta, source, empty_signals, empty_geo_types)
         if len(result) == 0 and unknown:
             raise InvalidArgumentException(" ".join(unknown))
@@ -624,7 +630,7 @@ class EpiDataCall:
                 cached = cache.get(cache_key)
             if cached is not None:
                 return cast(str, cached)
-        response = self._call(fields, extra_params={"format": "csv"})
+        response = self._call(fields)
         _raise_for_status(response)
         body = response.text
         if cacheable and body.strip():

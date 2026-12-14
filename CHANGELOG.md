@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.9.0
+
+### Breaking changes
+
+Some inputs that used to return empty or wrong results without explanation now
+raise `InvalidArgumentException`.
+
+- `reference_time` in `epidata_snapshot()`, `epidata_archive()`, and
+  `epidata()` accepts at most 128 distinct terms. For more, pass one `EpiRange`
+  and filter the result locally (#117).
+- `pub_covidcast()` and the `CovidcastEpidata` signals check `time_values` and
+  `issues` against `time_type`. Before, dates with `time_type="week"` returned
+  nothing (#118).
+- An epiweek that does not exist, such as `202453` or `202400`, raises an error
+  that names the year's last epiweek. This also covers
+  `pub_covid_hosp_facility(collection_weeks=...)` (#116).
+
+### New features
+
+- New `epidata_nowcast_snapshot()`, `epidata_nowcast_archive()`,
+  `epidata_nowcast_meta()`, and `epidata_nowcast_runs()` fetch Delphi's
+  nowcasts and their model registry from the V5 `nowcast/` endpoints. Nowcast
+  calls for the `"recommended"` artifact are not cached, since the recommended
+  artifact can change.
+
+### Fixes
+
+- Epiweek filters cover whole weeks, Sunday to Saturday, as in epidatr. A single
+  week such as `reference_time="202503"` used to match no weekly data, and an
+  `EpiRange` of weeks dropped the last week (#116).
+- V5 requests no longer send a `format=csv` parameter, which the server ignored
+  on the main endpoints and rejects on the nowcast endpoints.
+- `.df()` warns, naming a few of the values, when a date column has values it
+  can't parse. The column still stays as strings (#120).
+- A 429 on a request without `DELPHI_EPIDATA_KEY` says where to register for a
+  free key, and `.classic()` no longer caches an error envelope (#119).
+
 ## 0.8.0
 
 ### Breaking changes

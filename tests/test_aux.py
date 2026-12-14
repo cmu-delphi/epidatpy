@@ -19,8 +19,8 @@ import pandas as pd
 import pytest
 
 from epidatpy import EpiDataContext, InvalidArgumentException, UnmatchedAuxWarning
+from epidatpy._cast_params import _serialize_key_filters
 from epidatpy._endpoints import EpiDataContext as _EpiDataContext
-from epidatpy._endpoints import _serialize_key_filters
 
 
 def test_serialize_key_filters_empty() -> None:
