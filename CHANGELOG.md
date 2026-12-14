@@ -21,9 +21,9 @@ raise `InvalidArgumentException`.
 
 - New `epidata_nowcast_snapshot()`, `epidata_nowcast_archive()`,
   `epidata_nowcast_meta()`, and `epidata_nowcast_runs()` fetch Delphi's
-  nowcasts and their model registry from the V5 `nowcast/` endpoints. Nowcast
-  calls for the `"recommended"` artifact are not cached, since the recommended
-  artifact can change.
+  nowcasts and their model registry from the V5 `nowcast/` endpoints. A cached
+  nowcast for the `"recommended"` artifact is used only while the API's default
+  artifacts stay the same, which costs one metadata request per read.
 
 ### Fixes
 

@@ -133,13 +133,10 @@ def _is_fixed_past_version(params: Mapping[str, Any]) -> bool:
 
     That means a `snapshot_date`, or a `report_time_query` that is `<date` or a `from:to` range,
     at least two days ago in UTC. "Latest", open-ended, and row-limited requests are never cached.
-    Nowcast requests for the "recommended" artifact are never cached either.
+    Nowcast requests for the "recommended" artifacts are cached with the recommendations they used; see
+    `fetch_nowcast_recommended_key`.
     """
     if params.get("limit") not in (None, -1, "-1"):
-        return False
-    # The API resolves "recommended" against the current registry, not as of
-    # the requested version, so the same request can return another artifact later.
-    if params.get("artifact_id") == "recommended":
         return False
     snapshot_date = params.get("snapshot_date")
     report_time = params.get("report_time_query")
@@ -365,6 +362,26 @@ def fetch_cast_meta(base_url: str, session: Session | None, source: str | None =
     if source is not None and isinstance(res, dict) and source in res:
         return res[source]
     return res
+
+
+def fetch_nowcast_recommended_key(base_url: str, session: Session | None, source: str, signals: str) -> str:
+    """Key of the recommended nowcast artifacts of `signals` across all nowcasters, from ``nowcast/metadata/``.
+
+    For ``artifact_id="recommended"``, the API uses its current recommended artifacts, not the
+    recommendations as of the requested version. So a cached response is valid only while this key
+    stays the same.
+    """
+    params = {"source": source, "signal": signals}
+    url = add_endpoint_to_url(base_url, "nowcast/metadata/")
+    response = _request_with_retry(url, params, session, api_version="cast")
+    _raise_for_status(response)
+    rows = [
+        f"{artifact['signal']}|{recommendation['geo_type']}|{artifact['artifact_id']}"
+        for model in response.json()
+        for artifact in model["artifacts"]
+        for recommendation in artifact["recommendations"]
+    ]
+    return ",".join(sorted(rows))
 
 
 class EpiDataCall:
@@ -624,19 +641,37 @@ class EpiDataCall:
     def _cast_csv_body(self, fields: Sequence[str] | None, refresh_cache: bool = False) -> str:
         """Fetch a cast response as CSV text, from the cache when the request is a fixed past version."""
         cacheable = self.use_cache and _is_fixed_past_version(self._params)
-        cache_key = self._get_cache_key("csv")
+        cache_key = self._get_cache_key("csv-v2")
+        # Get the key before the data. If the recommendations change in between, the stored key is old
+        # and the next read fetches again. In the other order, it would store old data under the new key.
+        recommended_key = self._nowcast_recommended_key() if cacheable else None
         if cacheable and not refresh_cache:
             with Cache(CACHE_DIRECTORY) as cache:
                 cached = cache.get(cache_key)
-            if cached is not None:
-                return cast(str, cached)
+            if cached is not None and cached[1] == recommended_key:
+                return cast(str, cached[0])
         response = self._call(fields)
         _raise_for_status(response)
         body = response.text
         if cacheable and body.strip():
             with Cache(CACHE_DIRECTORY) as cache:
-                cache.set(cache_key, body, expire=self.cache_max_age_days * 24 * 60 * 60)
+                cache.set(cache_key, (body, recommended_key), expire=self.cache_max_age_days * 24 * 60 * 60)
         return body
+
+    def _nowcast_recommended_key(self) -> str | None:
+        """The recommended key of a nowcast data request for the recommended artifacts, else None."""
+        uses_recommended = (
+            self._endpoint in ("nowcast/snapshot/", "nowcast/archive/")
+            and self._params.get("artifact_id") == "recommended"
+        )
+        if not uses_recommended:
+            return None
+        return fetch_nowcast_recommended_key(
+            self._base_url,
+            self._session,
+            format_list(cast("EpiRangeParam", self._params["source"])),
+            format_list(cast("EpiRangeParam", self._params["signal"])),
+        )
 
     def classic(
         self,
